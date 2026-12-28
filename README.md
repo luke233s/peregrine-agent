@@ -183,7 +183,11 @@ response; there are no char-count token estimates.
 `peregrine web` serves a local workbench (dsh-web-style, kept
 extreme-minimal): session sidebar with replay, live SSE timeline
 (streaming text, tool cards with args/output/duration/sandbox badge),
-token usage, and steer/interrupt. There is no approval panel: the
+token usage, live generated-character rate, provider-reported output
+tokens/second after a run, per-tool call count/average/latest/maximum
+duration and errors, and steer/interrupt. The live rate is characters per
+second; token throughput is an average over model-stream time and is shown
+once provider usage arrives. There is no approval panel: the
 sandbox IS the authorization boundary (see below). Zero new dependencies — hand-rolled HTTP/1.1 on
 tokio, one embedded HTML file, vanilla JS, no build step, no CDN.
 

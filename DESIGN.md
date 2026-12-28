@@ -210,6 +210,7 @@ the configured `cwd` read-write. The existing behavior is unchanged unless
 `--task-workspace` is selected (or web mode starts with a real sandbox). Network
 and credential configuration are not added by this option; the current
 backend's existing network and environment behavior continues to apply.
+- TUI/CLI efficiency-monitor predesign: [`MONITOR_DESIGN.md`](MONITOR_DESIGN.md).
 
 ## Phase 2: sandbox extension (as built, v0.2)
 

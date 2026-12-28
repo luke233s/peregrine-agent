@@ -180,6 +180,7 @@ the future server mode.
 - `--print`: run once, print final text, exit.
 - `--json`: NDJSON events on stdout (machine-readable, RPC-friendly).
 - `--provider`, `--model`, `--session` (resume), `--cwd`.
+- TUI/CLI efficiency-monitor predesign: [`MONITOR_DESIGN.md`](MONITOR_DESIGN.md).
 
 ## Phase 2: sandbox extension (as built, v0.2)
 

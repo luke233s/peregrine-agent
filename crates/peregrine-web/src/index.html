@@ -69,6 +69,17 @@
   #steer { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--warn);
            border-radius: 8px; padding: 8px 12px; font: inherit; }
   #notice { color: var(--muted); font-size: 12px; margin-top: 6px; min-height: 16px; }
+  #monitor { border-bottom: 1px solid var(--border); background: var(--panel);
+             padding: 8px 22px; display: flex; gap: 18px; align-items: flex-start;
+             flex-wrap: wrap; font: 12px var(--mono); color: var(--muted); }
+  #monitor .metric { white-space: nowrap; }
+  #monitor b { color: var(--text); font-weight: 600; }
+  #tool-metrics { display: flex; gap: 10px 16px; flex-wrap: wrap; }
+  #tool-metrics .tool-metric { white-space: nowrap; }
+  @media (max-width: 720px) {
+    #sidebar { width: 180px; }
+    #monitor { padding: 8px 12px; gap: 8px 14px; }
+  }
 </style>
 </head>
 <body>
@@ -88,6 +99,19 @@
     <div id="sessions"></div>
   </aside>
   <section id="content">
+    <div id="monitor" aria-live="polite">
+      <span class="metric"
+            title="按当前模型响应收到的文本字符数和耗时计算，边生成边更新">
+        文本生成 <b id="metric-char-rate">—</b> 字符/秒
+      </span>
+      <span class="metric"
+            title="provider 最终报告的输出 token 数，除以模型流式生成总耗时">
+        输出速率 <b id="metric-token-rate">—</b> token/秒（响应后平均）
+      </span>
+      <span class="metric">模型生成 <b id="metric-generation-time">0.00</b> 秒</span>
+      <span class="metric">工具耗时</span>
+      <span id="tool-metrics">暂无数据</span>
+    </div>
     <div id="timeline"></div>
     <div id="composer">
       <div class="row">
@@ -112,6 +136,7 @@ const state = {
   status: null, sessions: [], currentId: null, activeSession: null,
   running: false, toolCards: new Map(),
   streamCard: null, usageIn: 0, usageOut: 0,
+  monitor: null,
 };
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -152,6 +177,51 @@ function setRunning(running, activeSession) {
 function renderUsage() {
   $("usage").textContent =
     "tokens 入 " + state.usageIn + " / 出 " + state.usageOut;
+}
+function resetMonitor() {
+  state.monitor = {
+    streamStartedAt: null, streamChars: 0, generationMs: 0,
+    lastCharRate: null, tokenRate: null, providerDone: false, tools: new Map(),
+  };
+  renderMonitor();
+  renderToolMetrics();
+}
+function renderMonitor() {
+  const m = state.monitor;
+  if (!m) return;
+  const elapsed = m.streamStartedAt === null
+    ? 0 : (performance.now() - m.streamStartedAt) / 1000;
+  const charRate = elapsed > 0
+    ? m.streamChars / elapsed : m.lastCharRate;
+  $("metric-char-rate").textContent =
+    charRate === null ? "—" : charRate.toFixed(1);
+  $("metric-token-rate").textContent =
+    m.tokenRate === null
+      ? (m.providerDone ? "无可用用量" : "等待响应完成")
+      : m.tokenRate.toFixed(1);
+  $("metric-generation-time").textContent = (m.generationMs / 1000).toFixed(2);
+}
+function renderToolMetrics() {
+  const m = state.monitor;
+  if (!m) return;
+  const tools = $("tool-metrics");
+  tools.replaceChildren();
+  const sorted = Array.from(m.tools.entries())
+    .sort((a, b) => b[1].totalMs - a[1].totalMs);
+  if (!sorted.length) {
+    tools.textContent = "暂无数据";
+    return;
+  }
+  for (const [name, s] of sorted) {
+    const avgMs = s.totalMs / s.count;
+    const row = el("span", "tool-metric");
+    row.appendChild(el("b", null, name));
+    row.appendChild(document.createTextNode(
+      " " + s.count + "次 · 均值 " + avgMs.toFixed(0) + "ms · 最近 " +
+      s.lastMs + "ms · 最慢 " + s.maxMs + "ms · 错误 " + s.errors
+    ));
+    tools.appendChild(row);
+  }
 }
 function renderStatus(st) {
   state.status = st;
@@ -262,16 +332,60 @@ function newSession() {
   state.currentId = null;
   renderSessions();
   renderMessages([]);
+  resetMonitor();
   notice("");
   $("prompt").focus();
 }
 // ---- live events ----
 function onAgentEvent(sessionId, ev) {
   const viewing = sessionId === state.currentId;
+  if (ev.type === "agent_start") resetMonitor();
   if (ev.type === "agent_end" && ev.usage) {
     state.usageIn += ev.usage.input_tokens || 0;
     state.usageOut += ev.usage.output_tokens || 0;
     renderUsage();
+  }
+  if (state.monitor) {
+    if (ev.type === "agent_end") {
+      const m = state.monitor;
+      m.providerDone = true;
+      if (m.streamStartedAt !== null) {
+        const elapsedMs = performance.now() - m.streamStartedAt;
+        m.generationMs += elapsedMs;
+        m.lastCharRate = elapsedMs > 0 ? m.streamChars * 1000 / elapsedMs : 0;
+        m.streamStartedAt = null;
+      }
+      if (ev.usage && ev.usage.output_tokens > 0 && m.generationMs > 0) {
+        m.tokenRate = ev.usage.output_tokens * 1000 / m.generationMs;
+      }
+      renderMonitor();
+    } else if (ev.type === "message_start") {
+      state.monitor.streamStartedAt = performance.now();
+      state.monitor.streamChars = 0;
+      renderMonitor();
+    } else if (ev.type === "message_update") {
+      state.monitor.streamChars += Array.from(ev.text_delta || "").length;
+      renderMonitor();
+    } else if (ev.type === "message_end" && state.monitor.streamStartedAt !== null) {
+      const elapsedMs = performance.now() - state.monitor.streamStartedAt;
+      state.monitor.generationMs += elapsedMs;
+      state.monitor.lastCharRate =
+        elapsedMs > 0 ? state.monitor.streamChars * 1000 / elapsedMs : 0;
+      state.monitor.streamStartedAt = null;
+      renderMonitor();
+    } else if (ev.type === "tool_execution_end") {
+      const m = state.monitor;
+      const stats = m.tools.get(ev.name) || {
+        count: 0, totalMs: 0, lastMs: 0, maxMs: 0, errors: 0,
+      };
+      stats.count += 1;
+      stats.totalMs += ev.duration_ms || 0;
+      stats.lastMs = ev.duration_ms || 0;
+      stats.maxMs = Math.max(stats.maxMs, stats.lastMs);
+      if (ev.is_error) stats.errors += 1;
+      m.tools.set(ev.name, stats);
+      renderToolMetrics();
+    }
   }
   if (!viewing) return;
   const t = $("timeline");
